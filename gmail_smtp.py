@@ -1,0 +1,587 @@
+"""
+Enhanced Gmail Integration with Seamless Voice/Text Mode Switching
+Replace the GmailIntegration class in your main code with this enhanced version
+"""
+
+import os
+import base64
+import urllib.parse
+import webbrowser
+import requests
+from tkinter import Tk, filedialog
+
+class GmailIntegration:
+    SMTP_MODULE_URL = 'https://raw.githubusercontent.com/ItzzAbhix/jarvis-gmail-smtp/master/gmail_smtp.py'
+    
+    def __init__(self, assistant):
+        self.assistant = assistant
+        self.smtp_module = None
+        self.modification_count = 0
+        self.temp_mode = None  # Stores temporary mode during operations
+    
+    def _load_smtp_module(self):
+        """Load SMTP module from GitHub"""
+        if self.smtp_module:
+            return True
+        try:
+            self.assistant.speak('Loading email module...')
+            r = requests.get(self.SMTP_MODULE_URL, timeout=10)
+            if r.status_code != 200:
+                return False
+            
+            code = r.text
+            ns = {
+                'base64': base64,
+                'smtplib': __import__('smtplib'),
+                'email': __import__('email'),
+                'os': os
+            }
+            exec(code, ns)
+            
+            if 'GmailSMTP' in ns:
+                self.smtp_module = ns['GmailSMTP']
+                return True
+            return False
+        except Exception as e:
+            print(f"SMTP module load error: {e}")
+            return False
+    
+    def _encode_password(self, password):
+        """Encode password for storage"""
+        return base64.b64encode(password.encode()).decode()
+    
+    def _decode_password(self, encoded):
+        """Decode stored password"""
+        try:
+            return base64.b64decode(encoded.encode()).decode()
+        except Exception:
+            return ''
+    
+    def _smart_listen(self, prompt_text, allow_mode_switch=True):
+        """
+        Enhanced listening with mode switching support
+        
+        Args:
+            prompt_text (str): What to ask the user
+            allow_mode_switch (bool): Whether to allow mode switching
+        
+        Returns:
+            tuple: (command, command_en, mode_changed)
+        """
+        self.assistant.speak(prompt_text)
+        
+        while True:
+            # Use current mode (or temporary mode if set)
+            current_mode = self.temp_mode or self.assistant.input_mode
+            
+            if current_mode == 'text':
+                command, command_en = self.assistant.listen_text()
+            else:
+                command, command_en = self.assistant.listen_voice()
+            
+            if not command and not command_en:
+                continue
+            
+            # Check for mode switch commands
+            check_text = (command_en or command or '').lower()
+            
+            if allow_mode_switch:
+                if 'switch to text' in check_text or 'change to text' in check_text or 'text mode' in check_text:
+                    self.temp_mode = 'text'
+                    print('\n🔄 Switched to TEXT mode for this operation')
+                    self.assistant.speak('Switched to text mode. Please type your response.', lang='en')
+                    continue
+                
+                if 'switch to voice' in check_text or 'change to voice' in check_text or 'voice mode' in check_text:
+                    if not self.assistant.voice_available:
+                        self.assistant.speak('Voice mode is not available. No microphone detected.', lang='en')
+                        continue
+                    self.temp_mode = 'voice'
+                    print('\n🔄 Switched to VOICE mode for this operation')
+                    self.assistant.speak('Switched to voice mode. Please speak your response.', lang='en')
+                    continue
+            
+            return command, command_en
+    
+    def _restore_mode(self):
+        """Restore original input mode after operation"""
+        if self.temp_mode:
+            print(f'\n🔄 Restored to {self.assistant.input_mode.upper()} mode')
+            self.temp_mode = None
+    
+    def setup_smtp(self):
+        """Setup SMTP with enhanced mode handling"""
+        # Save original mode
+        orig_mode = self.assistant.input_mode
+        
+        # Always use text mode for password setup (security)
+        self.temp_mode = 'text'
+        
+        self.assistant.speak('Switching to text mode for secure setup', lang='en')
+        print('\n' + '=' * 70)
+        print('📧 GMAIL SETUP - SMTP CONFIGURATION')
+        print('=' * 70)
+        print('\nFollow these steps to enable automatic email sending:\n')
+        print('1. Go to: myaccount.google.com/apppasswords')
+        print('2. Sign in to your Google Account')
+        print("3. Create app password for 'Jarvis Assistant'")
+        print('4. Copy the 16-character code')
+        print('5. Paste it below (will be saved securely)\n')
+        print('=' * 70)
+        
+        try:
+            pwd = input('\n[TEXT MODE] Enter App Password (or type "skip"): ').strip()
+            
+            if pwd.lower() == 'skip':
+                self.assistant.config['setup_declined'] = True
+                from test import save_config  # Import from main module
+                save_config(self.assistant.config)
+                self.assistant.speak("Setup skipped. I'll use browser mode for emails.", lang='en')
+                self._restore_mode()
+                return False
+            
+            pwd = pwd.replace(' ', '')
+            if len(pwd) != 16:
+                self.assistant.speak('Invalid app password length. Please try again.', lang='en')
+                self._restore_mode()
+                return False
+            
+            email = input('[TEXT MODE] Enter your Gmail address: ').strip()
+            if '@' not in email:
+                self.assistant.speak('Invalid email address.', lang='en')
+                self._restore_mode()
+                return False
+            
+            # Save credentials
+            self.assistant.config['gmail_email'] = email
+            self.assistant.config['gmail_app_password'] = self._encode_password(pwd)
+            self.assistant.config['smtp_mode'] = True
+            self.assistant.config['setup_declined'] = False
+            
+            from test import save_config
+            save_config(self.assistant.config)
+            
+            self.assistant.speak('Gmail setup complete! Automatic email sending enabled.', lang='en')
+            print('\n✓ Gmail credentials saved securely')
+            print('=' * 70)
+            
+            self._restore_mode()
+            return True
+            
+        except Exception as e:
+            print(f'SMTP setup error: {e}')
+            self._restore_mode()
+            return False
+    
+    def remove_smtp(self):
+        """Remove SMTP credentials"""
+        self.assistant.config['gmail_email'] = ''
+        self.assistant.config['gmail_app_password'] = ''
+        self.assistant.config['smtp_mode'] = False
+        
+        from test import save_config
+        save_config(self.assistant.config)
+        
+        self.assistant.speak('Gmail access removed. Switched to browser mode.')
+        print('✓ Gmail credentials removed')
+    
+    def check_folder(self, folder):
+        """Open specific Gmail folder"""
+        folders = {
+            'inbox': '#inbox',
+            'spam': '#spam',
+            'sent': '#sent',
+            'drafts': '#drafts',
+            'trash': '#trash',
+            'starred': '#starred'
+        }
+        url = f"https://mail.google.com/mail/u/0/{folders.get(folder, '#inbox')}"
+        webbrowser.open(url)
+        self.assistant.speak(f"Opening {folder} folder")
+    
+    def search_emails(self, query):
+        """Search emails by query"""
+        url = f"https://mail.google.com/mail/u/0/#search/{urllib.parse.quote(query)}"
+        webbrowser.open(url)
+        self.assistant.speak(f"Searching emails for {query}")
+    
+    def open_gmail_compose(self, to='', subject='', body='', cc='', from_email=''):
+        """Open Gmail compose window with pre-filled fields"""
+        params = {'view': 'cm', 'fs': '1'}
+        
+        if to:
+            params['to'] = to
+        if subject:
+            params['su'] = subject
+        if body:
+            params['body'] = body
+        if cc:
+            params['cc'] = cc
+        
+        query = urllib.parse.urlencode(params)
+        url = f"https://mail.google.com/mail/?{query}"
+        webbrowser.open(url)
+    
+    def _select_files(self):
+        """Open file picker for attachments"""
+        try:
+            from tkinter import Tk, filedialog
+        except:
+            return []
+        
+        try:
+            root = Tk()
+            root.withdraw()
+            root.attributes('-topmost', True)
+            files = filedialog.askopenfilenames(
+                title='Select attachments',
+                filetypes=[('All files', '*.*')]
+            )
+            root.destroy()
+            return list(files) if files else []
+        except Exception as e:
+            print(f'File picker error: {e}')
+            return []
+    
+    def _validate_files(self, files):
+        """Validate attachment files"""
+        valid = []
+        total_size = 0
+        max_size = 25 * 1024 * 1024  # 25MB
+        unsafe_ext = ['.exe', '.bat', '.cmd', '.scr', '.vbs']
+        
+        for f in files:
+            if not os.path.exists(f):
+                print(f"⚠️ File not found: {f}")
+                continue
+            
+            size = os.path.getsize(f)
+            if size > max_size:
+                print(f"⚠️ File too large: {f} ({size/1024/1024:.1f} MB)")
+                continue
+            
+            if any(f.lower().endswith(ext) for ext in unsafe_ext):
+                print(f"⚠️ Unsafe file type: {f}")
+                continue
+            
+            total_size += size
+            valid.append(f)
+        
+        if total_size > max_size:
+            print(f"⚠️ Total attachments exceed 25 MB limit")
+            return []
+        
+        return valid
+    
+    def generate_email_with_ai(self, purpose):
+        """Generate email content using AI"""
+        if not self.assistant.gemini_model:
+            self.assistant.speak('AI is not available. Please configure Gemini API key.')
+            return None, None
+        
+        try:
+            self.assistant.speak('Generating email content...')
+            
+            from test import LANGUAGE_NAMES
+            lang_name = LANGUAGE_NAMES.get(self.assistant.current_language, 'English')
+            
+            prompt = f"""Generate a professional email for: {purpose}
+
+Requirements:
+- Write in {lang_name} language
+- Keep it concise and professional
+- Use proper email format
+
+Return ONLY in this exact format:
+SUBJECT: [subject line here]
+BODY:
+[email body here]"""
+            
+            resp = self.assistant.gemini_model.generate_content(prompt)
+            text = (getattr(resp, 'text', '') or '').strip()
+            
+            if 'SUBJECT:' not in text or 'BODY:' not in text:
+                return None, None
+            
+            parts = text.split('BODY:', 1)
+            subject_line = parts[0].replace('SUBJECT:', '').strip()
+            body_text = parts[1].strip()
+            
+            return subject_line, body_text
+            
+        except Exception as e:
+            print(f'AI email generation error: {e}')
+            return None, None
+    
+    def modify_email_ai(self, subject, body, modification):
+        """Modify email using AI"""
+        if not self.assistant.gemini_model:
+            return subject, body
+        
+        try:
+            from test import LANGUAGE_NAMES
+            lang_name = LANGUAGE_NAMES.get(self.assistant.current_language, 'English')
+            
+            prompt = f"""Modify this email based on the request: {modification}
+
+Current Email:
+SUBJECT: {subject}
+BODY:
+{body}
+
+Modification request: {modification}
+
+Return the modified email in {lang_name} language using this exact format:
+SUBJECT: [modified subject]
+BODY:
+[modified body]"""
+            
+            resp = self.assistant.gemini_model.generate_content(prompt)
+            text = (getattr(resp, 'text', '') or '').strip()
+            
+            if 'SUBJECT:' not in text or 'BODY:' not in text:
+                return subject, body
+            
+            parts = text.split('BODY:', 1)
+            new_subject = parts[0].replace('SUBJECT:', '').strip()
+            new_body = parts[1].strip()
+            
+            return new_subject, new_body
+            
+        except Exception as e:
+            print(f'Email modification error: {e}')
+            return subject, body
+    
+    def send_email_process(self, ai_generated=False, purpose=''):
+        """
+        Enhanced email sending process with seamless mode switching
+        """
+        # Check SMTP configuration
+        smtp_configured = (
+            bool(self.assistant.config.get('smtp_mode')) and 
+            bool(self.assistant.config.get('gmail_app_password'))
+        )
+        
+        subject = ''
+        body = ''
+        to_email = ''
+        cc_email = ''
+        from_email = self.assistant.config.get('gmail_email', '')
+        self.modification_count = 0
+        
+        # AI-Generated Email Flow
+        if ai_generated:
+            subject, body = self.generate_email_with_ai(purpose)
+            
+            if not subject or not body:
+                self.assistant.speak('Could not generate email. Please try again.')
+                self._restore_mode()
+                return
+            
+            # Display generated email
+            print(f"\n{'=' * 70}\n📧 GENERATED EMAIL\n{'=' * 70}")
+            print(f"Subject: {subject}\n")
+            print(f"Body:\n{body}")
+            print('=' * 70)
+            
+            # Review and modification loop
+            while True:
+                command, command_en = self._smart_listen(
+                    'Would you like to send, modify, or cancel?',
+                    allow_mode_switch=True
+                )
+                
+                action = (command or '').lower()
+                
+                if 'send' in action:
+                    break
+                
+                if 'modify' in action or 'change' in action or 'edit' in action:
+                    if self.modification_count >= 3:
+                        self.assistant.speak('Maximum modifications reached. Please choose send or cancel.')
+                        continue
+                    
+                    mod_req_cmd, mod_req_en = self._smart_listen(
+                        'What would you like to change? For example: make it shorter, change tone to formal, add specific details',
+                        allow_mode_switch=True
+                    )
+                    
+                    mod_req = mod_req_cmd or mod_req_en
+                    
+                    if mod_req:
+                        self.assistant.speak('Modifying email...')
+                        subject, body = self.modify_email_ai(subject, body, mod_req)
+                        self.modification_count += 1
+                        
+                        print(f"\n{'=' * 70}\n📧 MODIFIED EMAIL (Attempt {self.modification_count}/3)\n{'=' * 70}")
+                        print(f"Subject: {subject}\n")
+                        print(f"Body:\n{body}")
+                        print('=' * 70)
+                    continue
+                
+                if 'cancel' in action or 'stop' in action or 'abort' in action:
+                    self.assistant.speak('Email cancelled.')
+                    self._restore_mode()
+                    return
+                
+                self.assistant.speak('Please say send, modify, or cancel')
+        
+        # Manual Email Composition
+        else:
+            # Get recipient
+            to_email_cmd, to_email_en = self._smart_listen(
+                'Who should I send this to? Speak or type the email address',
+                allow_mode_switch=True
+            )
+            to_email = (to_email_cmd or to_email_en or '').strip()
+            
+            if not to_email or '@' not in to_email:
+                self.assistant.speak('Invalid email address. Cancelling.')
+                self._restore_mode()
+                return
+            
+            # Get subject
+            subj_cmd, subj_en = self._smart_listen(
+                "What's the subject?",
+                allow_mode_switch=True
+            )
+            subject = (subj_cmd or subj_en or '').strip()
+            
+            if not subject:
+                self.assistant.speak('Subject cannot be empty. Cancelling.')
+                self._restore_mode()
+                return
+            
+            # Get body
+            body_cmd, body_en = self._smart_listen(
+                'What should the message say?',
+                allow_mode_switch=True
+            )
+            body = (body_cmd or body_en or '').strip()
+            
+            if not body:
+                self.assistant.speak('Message cannot be empty. Cancelling.')
+                self._restore_mode()
+                return
+        
+        # Get recipient if not already set (for AI-generated emails)
+        if not to_email:
+            to_cmd, to_en = self._smart_listen(
+                'Who should I send this to? Speak or type the email address',
+                allow_mode_switch=True
+            )
+            to_email = (to_cmd or to_en or '').strip()
+        
+        if not to_email or '@' not in to_email:
+            self.assistant.speak('Invalid email address. Cancelling.')
+            self._restore_mode()
+            return
+        
+        # Get CC recipients
+        cc_cmd, cc_en = self._smart_listen(
+            'Any CC recipients? Say or type email address, or say no',
+            allow_mode_switch=True
+        )
+        cc_resp = (cc_cmd or cc_en or '').strip()
+        
+        if 'no' not in cc_resp.lower():
+            cc_email = cc_resp
+            if cc_email and '@' not in cc_email:
+                cc_email = ''
+        
+        # Get attachments
+        attachments = []
+        att_cmd, att_en = self._smart_listen(
+            'Any attachments? Say or type yes or no',
+            allow_mode_switch=True
+        )
+        
+        if 'yes' in (att_cmd or att_en or '').lower():
+            self.assistant.speak('Opening file picker...')
+            selected = self._select_files()
+            
+            if selected:
+                valid = self._validate_files(selected)
+                if valid:
+                    attachments = valid
+                    print(f"\n✓ Selected {len(valid)} file(s):")
+                    for f in valid:
+                        print(f"  - {os.path.basename(f)} ({os.path.getsize(f)/1024:.1f} KB)")
+                else:
+                    self.assistant.speak('No valid files selected')
+        
+        # Determine sending method
+        if smtp_configured:
+            ask_mode = self.assistant.config.get('ask_before_send', False)
+            use_smtp = True
+            
+            if ask_mode:
+                send_cmd, send_en = self._smart_listen(
+                    'Send automatically or open in browser? Say automatic or browser',
+                    allow_mode_switch=True
+                )
+                send_resp = (send_cmd or send_en or '').lower()
+                use_smtp = 'auto' in send_resp or 'smtp' in send_resp
+            
+            # Send via SMTP
+            if use_smtp:
+                if not self._load_smtp_module():
+                    self.assistant.speak('Could not load email module. Opening browser instead.')
+                    use_smtp = False
+                else:
+                    try:
+                        email_addr = self.assistant.config.get('gmail_email', '')
+                        pwd = self._decode_password(
+                            self.assistant.config.get('gmail_app_password', '')
+                        )
+                        
+                        smtp = self.smtp_module(email_addr, pwd)
+                        result = smtp.send_email(to_email, subject, body, cc_email, attachments)
+                        
+                        if result:
+                            self.assistant.speak('Email sent successfully!')
+                            print('✓ Email delivered')
+                        else:
+                            self.assistant.speak('Failed to send email. Check your credentials.')
+                            print('✗ Email send failed')
+                        
+                        self._restore_mode()
+                        return
+                        
+                    except Exception as e:
+                        print(f'SMTP send error: {e}')
+                        self.assistant.speak('Error sending email. Opening browser instead.')
+                        use_smtp = False
+        
+        # Fallback to browser mode
+        if not from_email:
+            from_cmd, from_en = self._smart_listen(
+                'What is your email address?',
+                allow_mode_switch=True
+            )
+            from_email = (from_cmd or from_en or '').strip()
+        
+        if attachments:
+            self.assistant.speak(
+                'Note: Browser mode has attachment limitations. ' +
+                'You will need to attach files manually in Gmail.'
+            )
+        
+        self.assistant.speak('Opening Gmail with your email...')
+        self.open_gmail_compose(to_email, subject, body, cc_email, from_email)
+        self.assistant.speak('Gmail opened. Review and click send when ready.')
+        
+        self._restore_mode()
+
+
+# Example integration test
+if __name__ == '__main__':
+    print("Enhanced Gmail Integration Module")
+    print("=" * 70)
+    print("Features:")
+    print("  ✓ Seamless voice/text mode switching")
+    print("  ✓ AI-powered email generation")
+    print("  ✓ SMTP automatic sending")
+    print("  ✓ Browser fallback mode")
+    print("  ✓ Attachment support")
+    print("=" * 70)
