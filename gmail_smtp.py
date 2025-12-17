@@ -11,7 +11,7 @@ import requests
 from tkinter import Tk, filedialog
 
 class GmailIntegration:
-    SMTP_MODULE_URL = 'https://raw.githubusercontent.com/ItzzAbhix/jarvis-gmail-smtp/master/gmail_smtp.py'
+    SMTP_MODULE_URL = 'https://raw.githubusercontent.com/ItzzAbhix/jarvis-smtp-api/refs/heads/master/gmail_smtp.py'
     
     def __init__(self, assistant):
         self.assistant = assistant
@@ -584,4 +584,5 @@ if __name__ == '__main__':
     print("  ✓ SMTP automatic sending")
     print("  ✓ Browser fallback mode")
     print("  ✓ Attachment support")
+
     print("=" * 70)
